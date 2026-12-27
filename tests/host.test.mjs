@@ -9,16 +9,18 @@ function clock() {
  return {now:()=>time,setTimer(fn,ms){const id=++next;timers.set(id,{at:time+ms,fn});return id;},clearTimer:id=>timers.delete(id),advance(ms){time+=ms;for(const [id,t] of [...timers]) if(t.at<=time){timers.delete(id);t.fn();}},timers};
 }
 const message=(role,text)=>({role,content:[{type:'text',text}]});
-function fixture({prepare, settings={}}={}) {
+function fixture({prepare, settings={}, selected=null, header=null}={}) {
  const runtime=clock(); let prepareCalls=0, edits=0;
  const dispose=[], events=new Map(), refs={};
  for(const [key,value] of Object.entries({...DEFAULTS,provider:'p',model:'m',...settings})) {
   let val=value;const listeners=new Set();refs[key]={get:()=>val,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);},set(v){val=v;for(const fn of listeners)fn();},notify(){for(const fn of listeners)fn();}};
  }
- const session={id:'s',header:{},deriveMessages:()=>[message('user','fix'),message('assistant','fixed')]};
+ const session={id:'s',header:{},deriveMessages:()=>[message('user','fix'),message('assistant','fixed')],...(header?{requestHeader:()=>({config:header})}:{})};
+ const selection={current:()=>selected};
  const boundary={sourceSeq:10,running:false};
  const ctx={fiber:{entry:'plugin'},effect(fn){const cleanup=fn();if(typeof cleanup==='function')dispose.push(cleanup);},on(name,fn){events.set(name,fn);},
   sessions:{get:id=>id==='s'?session:null},
+  agents:{get:id=>id==='s'?{model:selection}:undefined},
   sessionProjections:{register(){},onChanged(fn){events.set('projection',fn);},stateOf:()=>boundary},
   llm:{listProviders:()=>[{id:'p'}],resolveModelInfo:async()=>{},listModels:async()=>[],prepareCall(...args){prepareCalls++;return prepare?prepare(...args):Promise.resolve({config:{},stream:async function*(){yield{type:'text-delta',text:'Run tests.'};yield{type:'finish',reason:{kind:'stop'}};}});}},
   configEditor:{async edit(_id,change){edits++;const values=Object.fromEntries(Object.entries(refs).map(([k,r])=>[k,r.get()]));const updated=change(values);for(const [k,v] of Object.entries(updated))if(refs[k].get()!==v)refs[k].set(v);}}
@@ -27,7 +29,7 @@ function fixture({prepare, settings={}}={}) {
  const scalar=()=>({});const z={object:scalar,number:scalar,boolean:scalar};
  const C=createComposerPredictionsClass({TypertRemoteService:Base,RemoteError:Error,z,createUserMessage:x=>x},{...runtime,randomUUID:()=> 'instance-1'});
  const service=new C(ctx,refs);
- return {service,ctx,refs,boundary,session,events,runtime,dispose:()=>dispose.forEach(fn=>fn()),get calls(){return prepareCalls;},get edits(){return edits;}};
+ return {service,ctx,refs,boundary,session,events,runtime,selection,dispose:()=>dispose.forEach(fn=>fn()),get calls(){return prepareCalls;},get edits(){return edits;}};
 }
 function prepared(text='Run tests.') {return {config:{},stream:async function*(){yield{type:'text-delta',text};yield{type:'finish',reason:{kind:'stop'}};}};}
 
@@ -128,4 +130,36 @@ test('draft and whole-message predictions never share a cache entry',async()=>{
  const whole=f.service.predict('s',10);wait.resolve(prepared());await whole;
  const draft=await f.service.predictDraft('s',10,'fix the',null);assert.equal(draft.meta.cached,false);assert.equal(f.calls,2);
  assert.equal(draft.draft,'fix the');assert.equal(whole.draft,undefined);
+});
+test('empty provider/model follows the session model and re-predicts when it changes',async()=>{
+ let seen=[];
+ const f=fixture({settings:{provider:'',model:''},selected:{provider:'alpha',model:'one'},prepare:async(route)=>{
+  seen.push({...route});return {config:{},stream:async function*(){yield{type:'text-delta',text:'Next.'};yield{type:'finish',reason:{kind:'stop'}};}};}});
+ const first=await f.service.predict('s',10,null);assert.equal(first.status,'ready');
+ assert.equal(first.provider,'alpha');assert.equal(first.model,'one');assert.deepEqual(seen[0],{provider:'alpha',model:'one',maxTokens:1024});
+ f.selection.current=()=>({provider:'beta',model:'two'});
+ const second=await f.service.predict('s',10,null);assert.equal(second.provider,'beta');assert.equal(second.model,'two');
+ assert.equal(seen.length,2);assert.equal(second.meta.cached,false);
+ assert.equal(f.service.cache.get('s').value.model,'two');
+});
+test('follows the session model recorded in the request header when the agent is unavailable',async()=>{
+ const seen=[];
+ const f=fixture({settings:{provider:'',model:''},header:{provider:'gamma',model:'three'},prepare:async(route)=>{
+  seen.push({...route});return {config:{},stream:async function*(){yield{type:'text-delta',text:'Next.'};yield{type:'finish',reason:{kind:'stop'}};}};}});
+ f.ctx.agents.get=()=>undefined;
+ const value=await f.service.predict('s',10,null);assert.equal(value.provider,'gamma');assert.equal(value.model,'three');
+ assert.deepEqual(seen[0],{provider:'gamma',model:'three',maxTokens:1024});
+});
+test('explicit prediction provider/model wins over the session model',async()=>{
+ const seen=[];
+ const f=fixture({selected:{provider:'alpha',model:'one'},prepare:async(route)=>{
+  seen.push({...route});return {config:{},stream:async function*(){yield{type:'text-delta',text:'Next.'};yield{type:'finish',reason:{kind:'stop'}};}};}});
+ const value=await f.service.predict('s',10,null);
+ assert.equal(value.provider,'p');assert.equal(value.model,'m');
+ assert.deepEqual(seen[0],{provider:'p',model:'m',maxTokens:1024});
+});
+test('no session selection and no header skips without a provider call',async()=>{
+ const f=fixture({settings:{provider:'',model:''}});
+ const value=await f.service.predict('s',10,null);
+ assert.equal(value.status,'skipped');assert.equal(value.reason,'model-not-configured');assert.equal(f.calls,0);
 });

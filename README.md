@@ -1,13 +1,13 @@
 # dsh-nextline
 
-**Nextline — 输入预测**：DSH 回复结束后，使用独立选择的模型，建议一条完整的下一条用户消息；输入框已有文字时按 Tab，则按当前草稿内容续写补全。建议出现在输入框上方；点击或按 Tab 只填入草稿，**绝不自动发送，也不覆盖已有草稿**。
+**Nextline — 输入预测**：DSH 回复结束后，默认跟随当前会话模型，也可单独指定预测模型，建议一条完整的下一条用户消息；输入框已有文字时按 Tab，则按当前草稿内容续写补全。建议出现在输入框上方；点击或按 Tab 只填入草稿，**绝不自动发送，也不覆盖已有草稿**。
 
-Next-message suggestions for DeepSeek Harness, with an independently selected prediction model. Suggestions become editable drafts, never automatic messages.
+Next-message suggestions for DeepSeek Harness, that follows the current session model by default and can also use a dedicated prediction model. Suggestions become editable drafts, never automatic messages.
 
 - 自动预测或空输入框中按 Tab 请求整条消息，已有文字时按 Tab 续写当前草稿，再按 Tab 接受。
 - 建议锚定请求时的草稿内容：文字一有变化即作废，重新按 Tab 按新内容再次预测。
 - 固定单行显示，超出省略；鼠标悬停查看全文。
-- 模型与主会话独立，复用 DSH 已配置的提供商和凭据。
+- 预测模型默认跟随当前会话模型，切换会话模型后自动切换；也可以单独固定一个预测模型，复用 DSH 已配置的提供商和凭据，不修改主模型。
 - 中文 / English、Sparkles 图标、主题适配、持久化设置。
 
 ## 效果预览 / Screenshots
@@ -20,11 +20,11 @@ Next-message suggestions for DeepSeek Harness, with an independently selected pr
 
 > 图中对话正文的 `no-completed-turn` 是当时回复还未结束、没有可预测轮次的正常返回，不是下方预测条的错误状态；截图下方已经出现了回复完成后的建议。正文下方的 26.7K tok 是宿主显示的会话用量，不能据此推算单次预测消耗。图中的“完全权限”是当时宿主状态，不是使用 Nextline 的前提。
 
-### 在设置中独立选择预测模型
+### 预测模型：跟随会话或单独指定
 
 ![Nextline 设置页：启用开关、自动预测、独立提供商与模型、用量限制和诊断](<assets/settings.png>)
 
-打开「设置 → 输入预测」，选择已在 DSH 中配置的提供商和模型并保存。截图中的 Magpie / `qoder-cn/qfmodel` 仅为个人配置示例，不是指定依赖或效果推荐；旁边的订阅、侧边卡片等入口来自其他插件，不属于 Nextline。
+打开「设置 → 输入预测」，「预测提供商」留空即跟随当前会话模型，无需保存模型选择；也可选择已在 DSH 中配置的提供商和模型并保存。截图中的 Magpie / `qoder-cn/qfmodel` 仅为个人配置示例，不是指定依赖或效果推荐；旁边的订阅、侧边卡片等入口来自其他插件，不属于 Nextline。
 
 以上为作者提供的 Windows Desktop 浅色界面实机截图；用于展示操作位置和当前效果，不代表所有系统、主题或模型均完成验证。
 
@@ -72,7 +72,7 @@ dsh plugin --profile web add ./dsh-nextline-1.1.1.tgz
 ## 使用 / Usage
 
 1. 打开「设置 → 输入预测」。
-2. 选择提供商与预测模型，保存。首次安装不预选模型，因此不会自行发起模型请求。
+2. 可选：选择提供商与预测模型并保存；留空则跟随当前会话模型。首次安装尚未选模型时不会发起预测请求，直到会话已有可用模型或手动指定。
 3. 正常完成一轮对话，保持输入框为空；开启自动预测时，稳定 350ms 后请求建议。
 4. 点击建议或在原输入框按 Tab，全文填入草稿；检查后自行发送。
 5. 关闭自动预测时，在聚焦的输入框按 Tab 请求，再按 Tab 接受；生成时重复 Tab 不重复请求。也可以点击预测/重试入口。空输入框预测整条消息；已有文字时按当前草稿内容请求续写，接受后追加到光标处（光标未动时即草稿末尾）。

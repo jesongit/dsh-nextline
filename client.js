@@ -257,7 +257,7 @@ const en = {
   "meta":{"title":"Nextline — Input Predictions","description":"Suggests your next message after a completed reply and continues a draft in progress, with an independently selected model. Never sends automatically."},
   "title":"Input predictions","intro":"After a reply finishes, suggest one useful next message. Accept it into an editable draft; sending is always up to you.",
   "enabled":"Enable predictions","enabledHint":"Suggestions never replace your text or send a message.","automatic":"Generate after replies","automaticHint":"When off, press Tab in the focused composer or click to predict: an empty composer suggests a whole message, existing text continues your draft. Press Tab again to accept; any edit re-predicts.",
-  "provider":"Prediction provider","providerHint":"Reuse a provider already configured in Models.","chooseProvider":"Select a provider","model":"Prediction model","modelHint":"Independent of the model used in your conversation.","chooseModel":"Select or enter a model ID",
+  "provider":"Prediction provider","providerHint":"Leave empty to follow the current session model; or reuse a provider configured in Models.","chooseProvider":"Select a provider","followSession":"Follow current session model","model":"Prediction model","modelHint":"Leave empty to follow the current session model, switching automatically when the session model changes; pinning a model never changes the main model.","chooseModel":"Select or enter a model ID",
   "advanced":"Limits and performance","context":"Context characters","tokens":"Maximum output tokens","timeout":"Timeout (milliseconds)",
   "privacy":"Only recent text from the current conversation is sent to the selected prediction provider; pressing Tab on a non-empty draft also sends that draft to continue it. No reasoning, file contents, or tool results are included. Normal provider charges may apply. Suggestions may be wrong; review before sending.",
   "save":"Save settings","saving":"Saving…","saved":"Saved","saveFailed":"Could not save settings.","loading":"Loading settings…","configFailed":"Prediction settings are unavailable. Reconnecting automatically.","noSuggestion":"No useful next-message suggestion right now.","timedOut":"Prediction timed out. Retry or adjust the timeout in settings.","diagnostics":"Performance diagnostics (ms, this page only)","retry":"Retry","dismiss":"Dismiss","generate":"Suggest a next message","generating":"Predicting your next message…","suggestion":"Suggested next message","insert":"Use suggestion","failed":"Prediction failed.","draftChanged":"Your draft changed. Press Tab to predict again."
@@ -267,7 +267,7 @@ const zh = {
   "meta":{"title":"Nextline — 输入预测","description":"回复结束后预测下一条消息，输入已有文字时续写当前草稿；可独立选择预测模型。仅填入草稿，绝不自动发送。"},
   "title":"输入预测","intro":"回复结束后，建议一条有用的下一步消息。接受后填入可编辑草稿，仍由你决定是否发送。",
   "enabled":"启用输入预测","enabledHint":"建议不会覆盖你已输入的文字，也不会自动发送。","automatic":"回复后自动预测","automaticHint":"关闭后，聚焦输入框按 Tab 或点击按钮请求预测：空输入框预测整条消息，已有文字则续写当前草稿；有建议时再按 Tab 填入，文字一变即作废重测。",
-  "provider":"预测提供商","providerHint":"复用「模型」中已配置的提供商和凭据。","chooseProvider":"选择提供商","model":"预测模型","modelHint":"独立于当前会话模型，不会修改主模型。","chooseModel":"选择或输入模型 ID",
+  "provider":"预测提供商","providerHint":"留空则自动跟随当前会话模型；也可单独指定提供商和凭据。","chooseProvider":"选择提供商","followSession":"跟随当前会话模型","model":"预测模型","modelHint":"留空则自动跟随当前会话模型，切换会话模型后预测随之切换；指定后只使用该模型，不会修改主模型。","chooseModel":"选择或输入模型 ID",
   "advanced":"用量与性能限制","context":"上下文字符上限","tokens":"输出 Token 上限","timeout":"超时（毫秒）",
   "privacy":"仅将当前会话近期的对话文本发送至所选预测提供商；对已有文字按 Tab 续写时，会一并发送该草稿原文。不发送思考过程、文件内容或工具结果。模型请求可能产生正常费用。建议可能不符合你的意图，请检查后再发送。",
   "save":"保存设置","saving":"正在保存…","saved":"已保存","saveFailed":"保存失败。","loading":"正在加载设置…","configFailed":"输入预测配置暂不可用，正在自动重连。","noSuggestion":"当前没有合适的下一条消息建议。","timedOut":"预测超时，请重试或在设置中调整超时。","diagnostics":"性能诊断（毫秒，仅本次页面）","retry":"重试","dismiss":"忽略","generate":"预测下一条消息","generating":"正在预测下一条消息…","suggestion":"下一条消息建议","insert":"填入草稿","failed":"预测失败。","draftChanged":"草稿已改变，请重新按 Tab 预测。"
@@ -321,6 +321,11 @@ function clientPlugin(React) {
       const sessionRemoved = props.useSession(s => s.removed);
       const sessionSubagent = props.useSession(s => s.subagent);
       const boundary = props.useProjection('composerPredictions');
+      const modelSelection = props.useProjection('modelSelection');
+      const selectedRoute = modelSelection?.next ?? modelSelection?.lastUsed;
+      const sessionRoute = selectedRoute ? `${selectedRoute.provider}/${selectedRoute.model}` : '';
+      const followSession = !(settings?.provider && settings?.model);
+      const routeKey = followSession ? sessionRoute : 'pinned';
       const block = props.usePredictionBlock(s => s);
       const [result, setResult] = useState(null);
       const [manual, setManual] = useState({sourceSeq: -1, nonce: 0, anchor: null});
@@ -328,7 +333,7 @@ function clientPlugin(React) {
       const current = useRef(null);
       const sourceSeq = boundary?.sourceSeq ?? -1;
       const anchor = draftAnchorKey(draft);
-      const eligible = !config.syncing && !!settings?.enabled && !!settings?.provider && !!settings?.model && sourceSeq >= 0 && !boundary?.running &&
+      const eligible = !config.syncing && !!settings?.enabled && sourceSeq >= 0 && !boundary?.running &&
         !sessionRunning && !sessionRemoved && !sessionSubagent && !block && inputPhase === 'plain' && attachmentCount === 0;
       current.current = {eligible, sourceSeq, draftRev, anchor};
       useEffect(() => {
@@ -352,7 +357,7 @@ function clientPlugin(React) {
             .finally(() => {if (request.current === controller) request.current = null;});
         }, manual.sourceSeq === sourceSeq ? 0 : 350);
         return () => {alive = false; clearTimeout(timer); controller.abort(); if (request.current === controller) request.current = null;};
-      }, [eligible, sourceSeq, anchor, draftRev, settings, manual, props.sessionId, config.generation, config.instanceId]);
+      }, [eligible, sourceSeq, anchor, draftRev, settings, manual, props.sessionId, config.generation, config.instanceId, routeKey]);
       const dismiss = useCallback(() => {dismissed.current = sourceSeq; request.current?.abort(); setResult(null);}, [sourceSeq]);
       const requestPrediction = useCallback(() => {
         if (!current.current?.eligible || request.current || read().settings !== settings || read().syncing) return false;
@@ -447,9 +452,9 @@ function clientPlugin(React) {
             row('predict-enabled', t('enabled'), t('enabledHint'), toggle('enabled')),
             row('predict-automatic', t('automatic'), t('automaticHint'), toggle('automatic')),
             row('predict-provider', t('provider'), t('providerHint'), h('select', {id: 'predict-provider', value: provider, onChange: e => setDraft(d => ({...d, provider: e.target.value, model: ''}))},
-              h('option', {value: ''}, t('chooseProvider')), config.providers.map(p => h('option', {key: p.id, value: p.id}, p.name)))),
+              h('option', {value: ''}, t('followSession')), config.providers.map(p => h('option', {key: p.id, value: p.id}, p.name)))),
             row('predict-model', t('model'), t('modelHint'), h('div', {className: 'dsh-predict-field'},
-              h('input', {id: 'predict-model', list: 'predict-model-list', value: draft.model, disabled: !provider, autoComplete: 'off', placeholder: t('chooseModel'), onChange: e => change('model', e.target.value)}),
+              h('input', {id: 'predict-model', list: 'predict-model-list', value: draft.model, disabled: !provider, autoComplete: 'off', placeholder: provider ? t('chooseModel') : t('followSession'), onChange: e => change('model', e.target.value)}),
               h('datalist', {id: 'predict-model-list'}, models.map(m => h('option', {key: m.id, value: m.id}, m.name))),
               modelError && h('span', {className: 'dsh-predict-error'}, modelError))),
             h('details', null, h('summary', null, t('advanced')), ...[

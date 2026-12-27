@@ -53,6 +53,11 @@ export function clientPlugin(React) {
       const sessionRemoved = props.useSession(s => s.removed);
       const sessionSubagent = props.useSession(s => s.subagent);
       const boundary = props.useProjection('composerPredictions');
+      const modelSelection = props.useProjection('modelSelection');
+      const selectedRoute = modelSelection?.next ?? modelSelection?.lastUsed;
+      const sessionRoute = selectedRoute ? `${selectedRoute.provider}/${selectedRoute.model}` : '';
+      const followSession = !(settings?.provider && settings?.model);
+      const routeKey = followSession ? sessionRoute : 'pinned';
       const block = props.usePredictionBlock(s => s);
       const [result, setResult] = useState(null);
       const [manual, setManual] = useState({sourceSeq: -1, nonce: 0, anchor: null});
@@ -60,7 +65,7 @@ export function clientPlugin(React) {
       const current = useRef(null);
       const sourceSeq = boundary?.sourceSeq ?? -1;
       const anchor = draftAnchorKey(draft);
-      const eligible = !config.syncing && !!settings?.enabled && !!settings?.provider && !!settings?.model && sourceSeq >= 0 && !boundary?.running &&
+      const eligible = !config.syncing && !!settings?.enabled && sourceSeq >= 0 && !boundary?.running &&
         !sessionRunning && !sessionRemoved && !sessionSubagent && !block && inputPhase === 'plain' && attachmentCount === 0;
       current.current = {eligible, sourceSeq, draftRev, anchor};
       useEffect(() => {
@@ -84,7 +89,7 @@ export function clientPlugin(React) {
             .finally(() => {if (request.current === controller) request.current = null;});
         }, manual.sourceSeq === sourceSeq ? 0 : 350);
         return () => {alive = false; clearTimeout(timer); controller.abort(); if (request.current === controller) request.current = null;};
-      }, [eligible, sourceSeq, anchor, draftRev, settings, manual, props.sessionId, config.generation, config.instanceId]);
+      }, [eligible, sourceSeq, anchor, draftRev, settings, manual, props.sessionId, config.generation, config.instanceId, routeKey]);
       const dismiss = useCallback(() => {dismissed.current = sourceSeq; request.current?.abort(); setResult(null);}, [sourceSeq]);
       const requestPrediction = useCallback(() => {
         if (!current.current?.eligible || request.current || read().settings !== settings || read().syncing) return false;
@@ -179,9 +184,9 @@ export function clientPlugin(React) {
             row('predict-enabled', t('enabled'), t('enabledHint'), toggle('enabled')),
             row('predict-automatic', t('automatic'), t('automaticHint'), toggle('automatic')),
             row('predict-provider', t('provider'), t('providerHint'), h('select', {id: 'predict-provider', value: provider, onChange: e => setDraft(d => ({...d, provider: e.target.value, model: ''}))},
-              h('option', {value: ''}, t('chooseProvider')), config.providers.map(p => h('option', {key: p.id, value: p.id}, p.name)))),
+              h('option', {value: ''}, t('followSession')), config.providers.map(p => h('option', {key: p.id, value: p.id}, p.name)))),
             row('predict-model', t('model'), t('modelHint'), h('div', {className: 'dsh-predict-field'},
-              h('input', {id: 'predict-model', list: 'predict-model-list', value: draft.model, disabled: !provider, autoComplete: 'off', placeholder: t('chooseModel'), onChange: e => change('model', e.target.value)}),
+              h('input', {id: 'predict-model', list: 'predict-model-list', value: draft.model, disabled: !provider, autoComplete: 'off', placeholder: provider ? t('chooseModel') : t('followSession'), onChange: e => change('model', e.target.value)}),
               h('datalist', {id: 'predict-model-list'}, models.map(m => h('option', {key: m.id, value: m.id}, m.name))),
               modelError && h('span', {className: 'dsh-predict-error'}, modelError))),
             h('details', null, h('summary', null, t('advanced')), ...[

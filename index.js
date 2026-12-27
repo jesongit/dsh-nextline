@@ -11,7 +11,7 @@ import {createComposerPredictionsClass} from './host-service.js';
 import {PACKAGE, SERVICE, descriptors, reflection} from './protocol.js';
 
 export const name = 'dsh-nextline';
-export const inject = ['llm', 'sessions', 'sessionProjections', 'typert', 'tools', 'configEditor'];
+export const inject = ['llm', 'sessions', 'sessionProjections', 'typert', 'tools', 'configEditor', 'agents'];
 export const Config = Schema.object({
   enabled: Schema.boolean().default(true).volatile(),
   automatic: Schema.boolean().default(true).volatile(),
@@ -21,6 +21,7 @@ export const Config = Schema.object({
   maxTokens: Schema.number().step(1).min(128).max(8192).default(1024).volatile(),
   timeoutMs: Schema.number().step(1).min(3000).max(60000).default(20000).volatile()
 });
+// provider/model empty = follow the session's currently selected model.
 const ComposerPredictions = createComposerPredictionsClass({TypertRemoteService, RemoteError, z, createUserMessage});
 // Invoke the public stage-3 decorator initializer in plain JavaScript.
 for (const method of ['readSettings', 'saveSettings', 'models', 'predict', 'predictDraft', 'watchSettings']) {

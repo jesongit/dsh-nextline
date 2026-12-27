@@ -86,6 +86,16 @@ export function createComposerPredictionsClass({TypertRemoteService, RemoteError
     }
     predict(sessionId, sourceSeq, signal) {return this.runPrediction(sessionId, sourceSeq, signal, '');}
     predictDraft(sessionId, sourceSeq, draft, signal) {return this.runPrediction(sessionId, sourceSeq, signal, normalizeDraft(draft));}
+    /** Explicit settings win; otherwise follow the session's currently selected model. */
+    resolveRoute(session, sessionId) {
+      const settings = this.values();
+      if (settings.provider && settings.model) return {provider: settings.provider, model: settings.model};
+      const selected = this.ctx.agents?.get?.(sessionId)?.model?.current?.();
+      if (selected?.provider && selected?.model) return {provider: selected.provider, model: selected.model};
+      const header = session.requestHeader?.()?.config;
+      if (header?.provider && header?.model) return {provider: header.provider, model: header.model};
+      return null;
+    }
     runPrediction(sessionId, sourceSeq, signal, continuation) {
       this.assertOwner(); this.syncSettings();
       const settings = this.values(), start = now();
@@ -94,12 +104,14 @@ export function createComposerPredictionsClass({TypertRemoteService, RemoteError
       const none = reason => result({status: 'skipped', reason, text: null});
       if (signal?.aborted) return Promise.resolve(none('cancelled'));
       if (this.closed || !settings.enabled) return Promise.resolve(none('disabled'));
-      if (!settings.provider || !settings.model) return Promise.resolve(none('model-not-configured'));
       const session = this.ctx.sessions.get(sessionId);
       if (!session || session.header.origin === 'subagent') return Promise.resolve(none('session-unavailable'));
       const boundary = this.ctx.sessionProjections.stateOf(session, PROJECTION);
       if (!boundary || boundary.running || boundary.sourceSeq !== sourceSeq) return Promise.resolve(none('stale-turn'));
-      const fingerprint = JSON.stringify(settings), draftKey = continuation ? `draft\u0000${continuation}` : '';
+      const route = this.resolveRoute(session, sessionId);
+      if (!route) return Promise.resolve(none('model-not-configured'));
+      const settingsKey = JSON.stringify(settings);
+      const fingerprint = JSON.stringify([settings, route.provider, route.model]), draftKey = continuation ? `draft\u0000${continuation}` : '';
       const cached = this.cache.get(sessionId);
       if (cached?.sourceSeq === sourceSeq && cached.fingerprint === fingerprint && cached.draftKey === draftKey) return Promise.resolve({...cached.value, meta: {...cached.value.meta, cached: true}});
       const errorResult = error => result({status: 'error', text: null, message: error?.message || 'Prediction failed'});
@@ -116,7 +128,7 @@ export function createComposerPredictionsClass({TypertRemoteService, RemoteError
           if (!conversation.some(m => m.role === 'user') || last?.role !== 'assistant') return none('no-completed-answer');
           lifetime.throwIfAborted();
           const prepareStart = now();
-          const prepared = await this.ctx.llm.prepareCall({provider: settings.provider, model: settings.model, maxTokens: settings.maxTokens}, lifetime,
+          const prepared = await this.ctx.llm.prepareCall({provider: route.provider, model: route.model, maxTokens: settings.maxTokens}, lifetime,
             (controls, model) => ({...controls, ...(model.reasoning?.efforts[0] ? {reasoningEffort: model.reasoning.efforts[0].id} : {})}));
           timings.prepareMs = Math.max(0, now() - prepareStart); lifetime.throwIfAborted();
           const payload = continuation === '' ? conversation : [...conversation.slice(0, -1), {role: last.role, text: last.text + '\n\n[The user is now typing this draft:]'}, {role: 'user', text: continuation}];
@@ -131,8 +143,9 @@ export function createComposerPredictionsClass({TypertRemoteService, RemoteError
           const text = await collectPrediction(measured(prepared.stream(request)), lifetime);
           lifetime.throwIfAborted();
           const current = this.ctx.sessionProjections.stateOf(session, PROJECTION);
-          if (this.closed || current?.running || current?.sourceSeq !== sourceSeq || JSON.stringify(this.values()) !== fingerprint) return none('stale-turn');
-          return result({status: text ? 'ready' : 'empty', text, provider: settings.provider, model: settings.model});
+          const latestRoute = this.resolveRoute(session, sessionId);
+          if (this.closed || current?.running || current?.sourceSeq !== sourceSeq || JSON.stringify(this.values()) !== settingsKey || latestRoute?.provider !== route.provider || latestRoute?.model !== route.model) return none('stale-turn');
+          return result({status: text ? 'ready' : 'empty', text, provider: route.provider, model: route.model});
         },
         onComplete: value => {
           if (value.status !== 'ready' && value.status !== 'empty') return;

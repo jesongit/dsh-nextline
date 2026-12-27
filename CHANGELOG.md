@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Predictions now follow the current session model by default when `provider` and `model` are left empty: the Host resolves the session's selected route (falling back to the last logged request header), and cache/flight keys include the resolved route so switching models re-predicts instead of reusing the old model's suggestion.
+- The client watches the `modelSelection` projection and re-requests when the session route changes; a prediction that finishes after the session switched models is discarded as stale.
+- Settings: the empty provider option now reads "Follow current session model"; an explicitly configured provider/model still pins predictions to that route.
+
 ## 1.1.1 — 2026-11-06
 
 - Compatibility only: widened the declared Host range from the exact `engines.dsh: 0.2.1-rc.5` to `^0.2.1-rc.5` (the two `@deepseek-ai/dsh-*` peer ranges likewise), so DSH desktop versions through `0.2.2-rc.1` pass the platform's `evaluatePluginCompatibility` check instead of being rejected as `incompatible-version` and refusing to enable.
